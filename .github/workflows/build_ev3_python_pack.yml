@@ -1,0 +1,65 @@
+name: Build EV3 Python 3.9 ARMEL Runtime Pack
+
+on:
+  workflow_dispatch:
+    inputs:
+      python_version:
+        description: "Python 3.9 version to compile for EV3 (armel)"
+        required: true
+        default: "3.9.19"
+
+jobs:
+  build-ev3-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU (arm/v5 emulation)
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+        
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Resolve Debian Stretch ARMEL base image
+        id: base
+        run: |
+          if docker manifest inspect arm32v5/debian:stretch >/dev/null 2>&1; then
+            echo "image=arm32v5/debian:stretch" >> "$GITHUB_OUTPUT"
+          else
+            echo "image=debian/eol:stretch" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build EV3 Python 3.9 Runtime Container (linux/arm/v5)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./tools/build_ev3_python_pack
+          file: ./tools/build_ev3_python_pack/Dockerfile
+          platforms: linux/arm/v5
+          load: true
+          build-args: |
+            BASE_IMAGE=${{ steps.base.outputs.image }}
+            PYTHON_VERSION=${{ github.event.inputs.python_version }}
+          tags: ev3-python39-builder:armel
+
+      - name: Extract ev3_python39_armel.tar.gz & generate SHA -256
+        run: |
+          mkdir -p ./dist_runtime
+          docker run --rm --platform linux/arm/v5 \
+            -v "${PWD}/dist_runtime:/export" \
+            ev3-python39-builder:armel \
+            cp /out/ev3_python39_armel.tar.gz /export/ev3_python39_armel.tar.gz
+          sha256sum ./dist_runtime/ev3_python39_armel.tar.gz > ./dist_runtime/ev3_python39_armel.tar.gz.sha256
+          ls -lh ./dist_runtime
+
+      - name: Upload EV3 Runtime Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ev3-python39-armel-pack
+          path: |
+            dist_runtime/ev3_python39_armel.tar.gz
+            dist_runtime/ev3_python39_armel.tar.gz.sha256
+          retention-days: 30
